@@ -57,7 +57,10 @@ body.readonly .tw input,body.readonly .tw textarea{background:color-mix(in srgb,
 .gate{width:100%;max-width:410px;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:14px;padding:22px 20px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
 .gate h2{font-size:1.15rem;margin:0 0 6px}
 .gate p{margin:0 0 14px;color:var(--mut);font-size:.88rem;line-height:1.45}
-.gate-view-btn{width:100%;padding:10px 14px;font-size:.94rem;font-weight:600;border-radius:9px;margin-bottom:14px}
+.gate-view-btn{width:100%;padding:10px 14px;font-size:.94rem;font-weight:600;border-radius:9px;margin-bottom:8px}
+.gate-sandbox-btn{width:100%;padding:9px 14px;font-size:.88rem;font-weight:600;border-radius:9px;margin-bottom:14px}
+.sandbox-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:color-mix(in srgb,#d97706 14%,transparent);border:1px solid color-mix(in srgb,#d97706 45%,transparent);color:var(--fg);padding:7px 10px;border-radius:10px;font-size:.82rem;margin:0 0 10px}
+.pill.sandbox .pdot{background:#d97706;box-shadow:0 0 0 3px color-mix(in srgb,#d97706 25%,transparent)}
 .gate-sep{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:.78rem;margin:4px 0 14px}
 .gate-sep::before,.gate-sep::after{content:"";flex:1;height:1px;background:var(--bd)}
 .gate-form{display:flex;flex-direction:column;gap:8px}
@@ -96,6 +99,11 @@ body.readonly .tw input,body.readonly .tw textarea{background:color-mix(in srgb,
   <div id="presencelist" class="presence-list"></div>
 </div>
 
+<div id="sandboxbanner" class="sandbox-banner" hidden>
+  <span><strong>Breakaway sandbox (local mode)</strong> — private copy of the board. Changes stay in your browser and are not synced live.</span>
+  <button id="returnlive" type="button">Return to Live Board</button>
+</div>
+
 <div id="setupnote" class="setup-note" hidden>
   Live sync is not configured yet—running in local browser mode. Set <code>FIREBASE_CONFIG_JSON</code> in Render Environment Variables (see <code>README.md</code>) and publish <code>database.rules.json</code>.
 </div>
@@ -109,9 +117,10 @@ body.readonly .tw input,body.readonly .tw textarea{background:color-mix(in srgb,
 <div id="gatebg" class="gate-bg hidden" role="dialog" aria-modal="true" aria-labelledby="gatetitle">
   <div class="gate">
     <h2 id="gatetitle">Skill Sorter — Live Board</h2>
-    <p>Watch live changes in real time right away, or enter your personal edit access key to make changes with your named pointer.</p>
+    <p>Watch live changes in real time, spin up a private local breakaway sandbox to test freely, or enter your personal edit key to edit live.</p>
     <button id="gateview" class="primary gate-view-btn" type="button">View Live (Read-Only)</button>
-    <div class="gate-sep">or unlock editing</div>
+    <button id="gatesandbox" class="gate-sandbox-btn" type="button">Breakaway Sandbox (Local Mode — No Sync)</button>
+    <div class="gate-sep">or unlock live editing</div>
     <form id="gateform" class="gate-form" autocomplete="off">
       <label for="gatekey">Personal Edit Access Key</label>
       <div class="gate-input-row">
@@ -163,9 +172,11 @@ ITEMS.forEach(i => (by[i.n] = i));
 
 // Internal state: rows array where each row has { id, order, title, forr, powers, desc, skills: [{id, n}] }
 let st = { rows: [] };
-let mode = "local"; // "local" | "viewer" | "editor"
+let latestLiveBoard = null;
+let mode = "local"; // "local" | "viewer" | "editor" | "sandbox"
 let editorProfile = null; // { key, name, color }
 let fb = null; // { db, auth, uid, ref, get, set, update, remove, onValue, onDisconnect, serverTimestamp }
+let fbLiveUnsubs = [];
 let remoteCursors = {};
 let activeDragSkill = null;
 let activeFocusKey = null;
@@ -173,7 +184,7 @@ const localFieldEditAt = {}; // "rowId:field" -> timestamp
 const fieldTimers = {};
 
 function canEdit() {
-  return mode === "local" || mode === "editor";
+  return mode === "local" || mode === "editor" || mode === "sandbox";
 }
 
 function isFirebaseConfigured() {
@@ -288,7 +299,10 @@ function loadLocalInitialState() {
 }
 
 function saveLocal() {
-  try { localStorage.setItem(KEY, JSON.stringify(toLegacy(st))); } catch (e) {}
+  try {
+    const targetKey = mode === "sandbox" ? "skill-sorter-sandbox-v1" : KEY;
+    localStorage.setItem(targetKey, JSON.stringify(toLegacy(st)));
+  } catch (e) {}
 }
 
 function flashStatus(msg) {
@@ -322,6 +336,14 @@ function updateModeUI() {
     authBtn.hidden = false;
     authBtn.textContent = "Switch to View-Only";
     legend.innerHTML = 'Drag a skill from the top tray—or by its icon in the Skill guide below—into the Skills box of a plan row to place a copy; use the same skill as many times as you like. Drag a placed skill left or right within its box to reorder it, or to another row to move it (hold Alt or Ctrl to copy it instead). Drop it back on the skills tray to remove it. Border colour: <span class="dot" style="background:var(--ar)"></span>Attack <span class="dot" style="background:var(--sr)"></span>Support';
+  } else if (mode === "sandbox") {
+    pill.className = "pill sandbox";
+    pdot.style.background = "";
+    pdot.style.boxShadow = "";
+    pillText.textContent = "Breakaway Sandbox";
+    authBtn.hidden = false;
+    authBtn.textContent = "Enter Edit Key";
+    legend.innerHTML = 'Breakaway local sandbox — test dragging skills and editing rows freely without affecting the live board. Border colour: <span class="dot" style="background:var(--ar)"></span>Attack <span class="dot" style="background:var(--sr)"></span>Support';
   } else if (mode === "viewer") {
     pill.className = "pill live";
     pdot.style.background = "";
@@ -337,6 +359,9 @@ function updateModeUI() {
     pillText.textContent = document.documentElement.dataset.offline === "1" ? "Offline snapshot" : "Local mode";
     authBtn.hidden = true;
   }
+
+  document.getElementById("sandboxbanner").hidden = mode !== "sandbox";
+  if (fb) document.getElementById("livebar").hidden = mode === "sandbox";
 
   document.querySelectorAll("#rows input, #rows textarea").forEach(el => {
     el.readOnly = ro;
@@ -973,6 +998,91 @@ async function lockToViewer(noticeMsg) {
   if (noticeMsg) showGate(noticeMsg);
 }
 
+function stopLiveSync() {
+  fbLiveUnsubs.forEach(u => { try { u(); } catch (e) {} });
+  fbLiveUnsubs = [];
+  remoteCursors = {};
+  renderRemoteCursors();
+}
+
+function startLiveSync() {
+  if (!fb) return;
+  stopLiveSync();
+
+  fbLiveUnsubs.push(fb.onValue(fb.ref(fb.db, ".info/connected"), snap => {
+    const cs = document.getElementById("connstatus");
+    const ok = snap.val() === true;
+    cs.className = "pill " + (ok ? "live" : "offline");
+    cs.querySelector("span:last-child").textContent = ok ? "Connected · Live" : "Reconnecting…";
+    if (ok) {
+      if (mode === "editor" && editorProfile) {
+        const pRef = fb.ref(fb.db, "rooms/" + ROOM_ID + "/presence/" + fb.uid);
+        const cRef = fb.ref(fb.db, "rooms/" + ROOM_ID + "/cursors/" + fb.uid);
+        fb.onDisconnect(pRef).remove().catch(() => {});
+        fb.onDisconnect(cRef).remove().catch(() => {});
+        fb.set(pRef, { role: "editor", name: editorProfile.name, color: editorProfile.color, t: fb.serverTimestamp() }).catch(() => {});
+      } else if (mode === "viewer") {
+        setViewerPresence();
+      }
+    }
+  }));
+
+  fbLiveUnsubs.push(fb.onValue(fb.ref(fb.db, "rooms/" + ROOM_ID + "/board"), snap => {
+    latestLiveBoard = snap.val();
+    if (mode === "sandbox") return;
+    st = fromFirebaseBoard(latestLiveBoard);
+    render();
+  }));
+
+  fbLiveUnsubs.push(fb.onValue(fb.ref(fb.db, "rooms/" + ROOM_ID + "/cursors"), snap => {
+    if (mode === "sandbox") return;
+    remoteCursors = snap.val() || {};
+    renderRemoteCursors();
+  }));
+
+  fbLiveUnsubs.push(fb.onValue(fb.ref(fb.db, "rooms/" + ROOM_ID + "/presence"), snap => {
+    if (mode === "sandbox") return;
+    renderPresence(snap.val());
+  }));
+}
+
+async function enterSandbox() {
+  const wasLive = mode !== "sandbox";
+  mode = "sandbox";
+  editorProfile = null;
+  activeDragSkill = null;
+  activeFocusKey = null;
+  stopLiveSync();
+  if (fb) {
+    await fb.remove(fb.ref(fb.db, "rooms/" + ROOM_ID + "/presence/" + fb.uid)).catch(() => {});
+    await fb.remove(fb.ref(fb.db, "rooms/" + ROOM_ID + "/cursors/" + fb.uid)).catch(() => {});
+  }
+  if (wasLive) {
+    const cloned = fromFirebaseBoard(latestLiveBoard);
+    if (!cloned.rows.length) {
+      cloned.rows.push({ id: makeId("r"), order: Date.now(), title: "", forr: "", powers: "", desc: "", skills: [] });
+    }
+    st = cloned;
+  }
+  hideGate();
+  updateModeUI();
+  render();
+  flashStatus("Breakaway sandbox active (local only)");
+}
+
+async function returnToLive() {
+  mode = "viewer";
+  editorProfile = null;
+  activeDragSkill = null;
+  activeFocusKey = null;
+  startLiveSync();
+  await setViewerPresence();
+  hideGate();
+  updateModeUI();
+  render();
+  flashStatus("Returned to Live Board");
+}
+
 async function verifyAndUnlockKey(rawKey, silent) {
   const key = String(rawKey || "").trim();
   if (!/^[A-Za-z0-9_-]{4,64}$/.test(key)) {
@@ -992,9 +1102,13 @@ async function verifyAndUnlockKey(rawKey, silent) {
 
     await fb.set(fb.ref(fb.db, "editors/" + fb.uid), { key, name, color });
 
+    const wasSandbox = mode === "sandbox";
     editorProfile = { key, name, color };
     mode = "editor";
     try { localStorage.setItem(EDIT_KEY_STORAGE, key); } catch (e) {}
+
+    if (wasSandbox && latestLiveBoard) st = fromFirebaseBoard(latestLiveBoard);
+    if (wasSandbox || !fbLiveUnsubs.length) startLiveSync();
 
     const pRef = fb.ref(fb.db, "rooms/" + ROOM_ID + "/presence/" + fb.uid);
     const cRef = fb.ref(fb.db, "rooms/" + ROOM_ID + "/cursors/" + fb.uid);
@@ -1047,41 +1161,7 @@ async function initFirebase() {
     serverTimestamp: dbMod.serverTimestamp
   };
 
-  // Connection status indicator
-  fb.onValue(fb.ref(fb.db, ".info/connected"), snap => {
-    const cs = document.getElementById("connstatus");
-    const ok = snap.val() === true;
-    cs.className = "pill " + (ok ? "live" : "offline");
-    cs.querySelector("span:last-child").textContent = ok ? "Connected · Live" : "Reconnecting…";
-    if (ok) {
-      if (mode === "editor" && editorProfile) {
-        const pRef = fb.ref(fb.db, "rooms/" + ROOM_ID + "/presence/" + fb.uid);
-        const cRef = fb.ref(fb.db, "rooms/" + ROOM_ID + "/cursors/" + fb.uid);
-        fb.onDisconnect(pRef).remove().catch(() => {});
-        fb.onDisconnect(cRef).remove().catch(() => {});
-        fb.set(pRef, { role: "editor", name: editorProfile.name, color: editorProfile.color, t: fb.serverTimestamp() }).catch(() => {});
-      } else {
-        setViewerPresence();
-      }
-    }
-  });
-
-  // Subscribe to live board
-  fb.onValue(fb.ref(fb.db, "rooms/" + ROOM_ID + "/board"), snap => {
-    st = fromFirebaseBoard(snap.val());
-    render();
-  });
-
-  // Subscribe to live pointers
-  fb.onValue(fb.ref(fb.db, "rooms/" + ROOM_ID + "/cursors"), snap => {
-    remoteCursors = snap.val() || {};
-    renderRemoteCursors();
-  });
-
-  // Subscribe to live presence
-  fb.onValue(fb.ref(fb.db, "rooms/" + ROOM_ID + "/presence"), snap => {
-    renderPresence(snap.val());
-  });
+  startLiveSync();
 
   // Restore saved edit key if still valid; otherwise enter viewer or show Access Key Gate
   let savedKey = null;
@@ -1106,8 +1186,16 @@ async function initFirebase() {
 
 // ---------- UI Event Wiring ----------
 document.getElementById("gateview").onclick = () => {
-  hideGate();
-  flashStatus("Viewing live");
+  if (mode === "sandbox") returnToLive();
+  else { hideGate(); flashStatus("Viewing live"); }
+};
+
+document.getElementById("gatesandbox").onclick = () => {
+  enterSandbox();
+};
+
+document.getElementById("returnlive").onclick = () => {
+  returnToLive();
 };
 
 document.getElementById("gateform").onsubmit = async ev => {
@@ -1160,6 +1248,8 @@ document.getElementById("savehtml").onclick = () => {
   if (gateBg) gateBg.classList.add("hidden");
   const livebar = clone.querySelector("#livebar");
   if (livebar) livebar.hidden = true;
+  const sbBanner = clone.querySelector("#sandboxbanner");
+  if (sbBanner) sbBanner.hidden = true;
   const tipEl = clone.querySelector("#tip");
   if (tipEl) tipEl.textContent = "Tap or hover a skill to read what it does.";
   const cntEl = clone.querySelector("#cnt");
