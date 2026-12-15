@@ -68,13 +68,13 @@ body.readonly .tw input,body.readonly .tw textarea{background:color-mix(in srgb,
 .gate-foot{margin-top:8px;font-size:.76rem;color:var(--mut)}
 
 /* Live Colored Editor Pointers */
-#cursor-layer{position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:9999}
+#cursor-layer{position:fixed;inset:0;pointer-events:none;z-index:9999;overflow:hidden}
 .rcur{position:absolute;top:0;left:0;will-change:transform;transition:transform 65ms linear,opacity 220ms ease;pointer-events:none}
-.rcur svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
-.rcur-label{position:absolute;left:16px;top:14px;padding:2px 8px;border-radius:999px;color:#fff;font-size:.72rem;font-weight:700;line-height:1.25;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.rcur svg{display:block;margin:-2px 0 0 -3px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
+.rcur-label{position:absolute;left:13px;top:12px;padding:2px 8px;border-radius:999px;color:#fff;font-size:.72rem;font-weight:700;line-height:1.25;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.3)}
 .rcur-drag{display:block;margin-top:2px;font-size:.66rem;font-weight:500;opacity:.95}
 </style></head><body>
-<div class="top">
+<div id="topbar" class="top">
   <div class="title-wrap">
     <h1>Skill Sorter</h1>
     <span id="rolepill" class="pill offline"><span class="pdot"></span><span id="roletext">Local mode</span></span>
@@ -102,9 +102,9 @@ body.readonly .tw input,body.readonly .tw textarea{background:color-mix(in srgb,
 
 <p id="legend" class="legend">Drag a skill from the top tray—or by its icon in the Skill guide below—into the Skills box of a plan row to place a copy; use the same skill as many times as you like. Drag a placed skill left or right within its box to reorder it, or to another row to move it (hold Alt or Ctrl to copy it instead). Drop it back on the skills tray to remove it. Border colour: <span class="dot" style="background:var(--ar)"></span>Attack <span class="dot" style="background:var(--sr)"></span>Support</p>
 
-<div class="panel"><h2>Skills<span class="edit-only">: drag to copy</span> (<span id="cnt">0</span> placed)</h2><div class="zone" id="pool" data-z="pool"></div><div id="tip">Tap or hover a skill to read what it does.</div></div>
-<div class="panel"><div class="ph"><h2>Plans</h2><button id="addrow" class="edit-only">Add row</button></div><div class="tw"><table><thead><tr><th>Title</th><th>For</th><th>Squad Powers</th><th>Skills <span class="edit-only">(drop here)</span></th><th>Description / when to use</th><th class="edit-only"></th></tr></thead><tbody id="rows"></tbody></table></div></div>
-<div class="guide"><h1>Skill guide</h1><div class="gcols" id="gcols"></div></div>
+<div id="skills-panel" class="panel"><h2>Skills<span class="edit-only">: drag to copy</span> (<span id="cnt">0</span> placed)</h2><div class="zone" id="pool" data-z="pool"></div><div id="tip">Tap or hover a skill to read what it does.</div></div>
+<div id="plans-panel" class="panel"><div class="ph"><h2>Plans</h2><button id="addrow" class="edit-only">Add row</button></div><div class="tw"><table><thead><tr><th data-th="0">Title</th><th data-th="1">For</th><th data-th="2">Squad Powers</th><th data-th="3">Skills <span class="edit-only">(drop here)</span></th><th data-th="4">Description / when to use</th><th class="edit-only" data-th="5"></th></tr></thead><tbody id="rows"></tbody></table></div></div>
+<div id="guide-sec" class="guide"><h1>Skill guide</h1><div class="gcols" id="gcols"></div></div>
 
 <div id="gatebg" class="gate-bg hidden" role="dialog" aria-modal="true" aria-labelledby="gatetitle">
   <div class="gate">
@@ -434,6 +434,7 @@ function makeGhost(it) {
 function chip(it, rowId, skillId) {
   const d = document.createElement("div");
   d.className = "chip " + it.t;
+  d.dataset.skill = it.n;
   if (skillId) d.dataset.sid = skillId;
   if (rowId) d.dataset.rid = rowId;
   d.innerHTML = "<img src='" + it.i + "' alt=''><span>" + it.n + "</span>";
@@ -735,12 +736,22 @@ function computeAnchor(clientX, clientY) {
   let anchorEl = null;
   let anchorId = "doc";
   if (el) {
+    const placedChip = el.closest(".chip[data-sid]");
+    const poolChip = el.closest("#pool .chip[data-skill]");
+    const fieldEl = el.closest("[data-fkey]");
     const cell = el.closest("td[data-cell]");
-    const pool = el.closest("#pool");
+    const th = el.closest("th[data-th]");
     const gc = el.closest(".gc[data-skill]");
-    if (cell) { anchorEl = cell; anchorId = "cell:" + cell.dataset.cell; }
-    else if (pool) { anchorEl = pool; anchorId = "pool"; }
+    const btn = el.closest("button[id]");
+    const sec = el.closest("#pool, #tip, #skills-panel, #plans-panel, #guide-sec, #livebar, #topbar, #legend");
+    if (placedChip) { anchorEl = placedChip; anchorId = "chip:" + placedChip.dataset.sid; }
+    else if (poolChip) { anchorEl = poolChip; anchorId = "poolchip:" + poolChip.dataset.skill; }
+    else if (fieldEl) { anchorEl = fieldEl; anchorId = "field:" + fieldEl.dataset.fkey; }
+    else if (cell) { anchorEl = cell; anchorId = "cell:" + cell.dataset.cell; }
+    else if (th) { anchorEl = th; anchorId = "th:" + th.dataset.th; }
     else if (gc) { anchorEl = gc; anchorId = "guide:" + gc.dataset.skill; }
+    else if (btn) { anchorEl = btn; anchorId = "id:" + btn.id; }
+    else if (sec) { anchorEl = sec; anchorId = "id:" + sec.id; }
   }
   if (anchorEl) {
     const r = anchorEl.getBoundingClientRect();
@@ -757,23 +768,33 @@ function computeAnchor(clientX, clientY) {
 
 function resolveAnchorPos(c) {
   let anchorEl = null;
-  if (c.a && c.a.startsWith("cell:")) {
+  if (c.a && c.a.startsWith("chip:")) {
+    anchorEl = document.querySelector('.chip[data-sid="' + CSS.escape(c.a.slice(5)) + '"]');
+  } else if (c.a && c.a.startsWith("poolchip:")) {
+    anchorEl = document.querySelector('#pool .chip[data-skill="' + CSS.escape(c.a.slice(9)) + '"]');
+  } else if (c.a && c.a.startsWith("field:")) {
+    anchorEl = document.querySelector('[data-fkey="' + CSS.escape(c.a.slice(6)) + '"]');
+  } else if (c.a && c.a.startsWith("cell:")) {
     anchorEl = document.querySelector('td[data-cell="' + CSS.escape(c.a.slice(5)) + '"]');
-  } else if (c.a === "pool") {
-    anchorEl = document.getElementById("pool");
+  } else if (c.a && c.a.startsWith("th:")) {
+    anchorEl = document.querySelector('th[data-th="' + CSS.escape(c.a.slice(3)) + '"]');
   } else if (c.a && c.a.startsWith("guide:")) {
     anchorEl = document.querySelector('.gc[data-skill="' + CSS.escape(c.a.slice(6)) + '"]');
+  } else if (c.a && c.a.startsWith("id:")) {
+    anchorEl = document.getElementById(c.a.slice(3));
+  } else if (c.a === "pool") {
+    anchorEl = document.getElementById("pool");
   }
   if (anchorEl) {
     const r = anchorEl.getBoundingClientRect();
     return {
-      x: r.left + window.scrollX + (c.rx || 0) * r.width,
-      y: r.top + window.scrollY + (c.ry || 0) * r.height
+      x: r.left + (c.rx || 0) * r.width,
+      y: r.top + (c.ry || 0) * r.height
     };
   }
   const dw = Math.max(document.documentElement.scrollWidth, window.innerWidth, 1);
   const dh = Math.max(document.documentElement.scrollHeight, window.innerHeight, 1);
-  return { x: (c.rx || 0) * dw, y: (c.ry || 0) * dh };
+  return { x: (c.rx || 0) * dw - window.scrollX, y: (c.ry || 0) * dh - window.scrollY };
 }
 
 function broadcastCursorEvent(ev, force) {
@@ -805,6 +826,9 @@ function broadcastCursorNow() {
 
 window.addEventListener("pointermove", ev => {
   if (mode === "editor" && !activeDragSkill) broadcastCursorEvent(ev, false);
+}, { passive: true });
+window.addEventListener("pointerdown", ev => {
+  if (mode === "editor") broadcastCursorEvent(ev, true);
 }, { passive: true });
 
 document.addEventListener("visibilitychange", () => {
@@ -874,8 +898,14 @@ function renderRemoteCursors() {
   });
 }
 
-window.addEventListener("resize", () => renderRemoteCursors(), { passive: true });
-document.querySelector(".tw").addEventListener("scroll", () => renderRemoteCursors(), { passive: true });
+let curRaf = 0;
+function scheduleCursorReposition() {
+  if (curRaf) return;
+  curRaf = requestAnimationFrame(() => { curRaf = 0; renderRemoteCursors(); });
+}
+window.addEventListener("resize", scheduleCursorReposition, { passive: true });
+window.addEventListener("scroll", scheduleCursorReposition, { passive: true });
+document.querySelector(".tw").addEventListener("scroll", scheduleCursorReposition, { passive: true });
 setInterval(() => {
   if (Object.keys(remoteCursors).length) renderRemoteCursors();
 }, 3000);
