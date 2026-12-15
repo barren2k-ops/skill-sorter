@@ -1,0 +1,36 @@
+{
+  "rules": {
+    "secrets": {
+      ".write": false,
+      "keys": {
+        "$key": {
+          ".read": "auth != null"
+        }
+      }
+    },
+    "editors": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid && (!newData.exists() || (newData.child('key').isString() && newData.child('key').val().matches(/^[A-Za-z0-9_-]{4,64}$/) && root.child('secrets/keys').child(newData.child('key').val()).exists() && newData.child('name').val() == root.child('secrets/keys').child(newData.child('key').val()).child('name').val() && (!root.child('secrets/keys').child(newData.child('key').val()).child('color').exists() || newData.child('color').val() == root.child('secrets/keys').child(newData.child('key').val()).child('color').val())))"
+      }
+    },
+    "rooms": {
+      "$roomId": {
+        ".read": "auth != null",
+        "board": {
+          ".write": "auth != null && root.child('editors').child(auth.uid).child('key').isString() && root.child('editors').child(auth.uid).child('key').val().matches(/^[A-Za-z0-9_-]{4,64}$/) && root.child('secrets/keys').child(root.child('editors').child(auth.uid).child('key').val()).exists()"
+        },
+        "cursors": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid && (!newData.exists() || (root.child('editors').child(auth.uid).child('key').isString() && root.child('editors').child(auth.uid).child('key').val().matches(/^[A-Za-z0-9_-]{4,64}$/) && root.child('secrets/keys').child(root.child('editors').child(auth.uid).child('key').val()).exists() && newData.child('name').val() == root.child('editors').child(auth.uid).child('name').val()))"
+          }
+        },
+        "presence": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid && (!newData.exists() || newData.child('role').val() == 'viewer' || (newData.child('role').val() == 'editor' && root.child('editors').child(auth.uid).child('key').isString() && root.child('editors').child(auth.uid).child('key').val().matches(/^[A-Za-z0-9_-]{4,64}$/) && root.child('secrets/keys').child(root.child('editors').child(auth.uid).child('key').val()).exists() && newData.child('name').val() == root.child('editors').child(auth.uid).child('name').val()))"
+          }
+        }
+      }
+    }
+  }
+}

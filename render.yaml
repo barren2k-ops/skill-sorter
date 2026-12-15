@@ -2,9 +2,12 @@ services:
   - type: web
     name: skill-sorter
     runtime: static
-    buildCommand: echo "No build required"
+    buildCommand: node scripts/build-config.js
     staticPublishPath: ./public
     pullRequestPreviewsEnabled: true
+    envVars:
+      - key: FIREBASE_CONFIG_JSON
+        sync: false
     headers:
       - path: /*
         name: X-Frame-Options
